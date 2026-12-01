@@ -5,7 +5,7 @@
 {% block title %}Mapa - {% endblock %}
 
 {% block style %}
-<link rel="stylesheet" href="{% static 'core/css/home.css' %}?v=33">
+<link rel="stylesheet" href="{% static 'core/css/home.css' %}?v=35">
 {% endblock %}
 
 {% block content %}
@@ -217,11 +217,12 @@
 {% endif %}
 
 {{ rutas_json|json_script:"rutas-data" }}
+{{ demoras_json|json_script:"demoras-data" }}
 {% endblock %}
 
 {% block js %}
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="{% static 'core/js/home.js' %}?v=30"></script>
+<script src="{% static 'core/js/home.js' %}?v=31"></script>
 {% endblock %}
 
 {% block guia %}

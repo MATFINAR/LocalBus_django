@@ -736,6 +736,139 @@ document.addEventListener('DOMContentLoaded', function () {
             });
     }
 
+    // ---------- Recorrido grabado por las calles ----------
+    // El GPS une sus puntos con rectas que se salen de la calle. Se traza por las calles pasando por puntos de lo
+    // grabado cada ~150 m, con la dirección en que iba el bus para que no caigan en la calzada contraria.
+    const GRABADO = {
+        cada: 150,       // metros entre puntos por los que se traza
+        porPedido: 80,   // puntos por pedido al servicio de mapas
+        rondas: 3,       // intentos quitando los puntos que obligan a dar un rodeo
+        giro: 60,        // grados de tolerancia en la dirección de cada punto
+    };
+
+    function metrosEntre(a, b) {
+        return mapa.distance([a[1], a[0]], [b[1], b[0]]);
+    }
+
+    // Dirección de a hacia b, en grados desde el norte
+    function rumbo(a, b) {
+        const rad = Math.PI / 180;
+        const dl = (b[0] - a[0]) * rad;
+        const y = Math.sin(dl) * Math.cos(b[1] * rad);
+        const x = Math.cos(a[1] * rad) * Math.sin(b[1] * rad) - Math.sin(a[1] * rad) * Math.cos(b[1] * rad) * Math.cos(dl);
+        return Math.round((Math.atan2(y, x) / rad + 360) % 360);
+    }
+
+    // Por las calles entre cada par de puntos seguidos: [{ metros, coords }], uno por par
+    function paresPorCalles(puntos, rumbos) {
+        const pares = [];
+        function pedir(desde) {
+            if (desde >= puntos.length - 1) return Promise.resolve(pares);
+            const hasta = Math.min(desde + GRABADO.porPedido - 1, puntos.length - 1);
+            let url = 'https://router.project-osrm.org/route/v1/driving/'
+                + puntos.slice(desde, hasta + 1).map(function (p) { return p[0] + ',' + p[1]; }).join(';')
+                + '?overview=false&steps=true&geometries=geojson';
+            if (rumbos) {
+                url += '&bearings=' + rumbos.slice(desde, hasta + 1)
+                    .map(function (r) { return r === null ? '' : r + ',' + GRABADO.giro; }).join(';');
+            }
+            return fetch(url)
+                .then(function (r) { return r.json(); })
+                .then(function (datos) {
+                    if (datos.code !== 'Ok' || !datos.routes || !datos.routes.length) throw new Error('sin-camino');
+                    datos.routes[0].legs.forEach(function (leg) {
+                        const coords = [];
+                        leg.steps.forEach(function (paso) {
+                            const c = paso.geometry.coordinates;
+                            Array.prototype.push.apply(coords, coords.length ? c.slice(1) : c);
+                        });
+                        pares.push({ metros: leg.distance, coords: coords });
+                    });
+                    return pedir(hasta);
+                });
+        }
+        return pedir(0);
+    }
+
+    // Lo grabado ([[lng, lat], ...]) -> { coords, km } por las calles. Donde el GPS rebotó (un punto que obliga a
+    // dar un rodeo antes y después) el punto se quita; si un tramo corto sigue con rodeo, ahí queda lo grabado.
+    function porLasCalles(coords) {
+        if (coords.length < 2) return Promise.resolve({ coords: coords, km: 0 });
+        const recorrido = [0];
+        for (let i = 1; i < coords.length; i++) recorrido.push(recorrido[i - 1] + metrosEntre(coords[i - 1], coords[i]));
+        const entre = function (i, j) { return recorrido[j] - recorrido[i]; };
+
+        let indices = [0];
+        for (let i = 1; i < coords.length - 1; i++) {
+            if (entre(indices[indices.length - 1], i) >= GRABADO.cada) indices.push(i);
+        }
+        // Un punto pegado al final solo estorba
+        if (indices.length > 1 && entre(indices[indices.length - 1], coords.length - 1) < GRABADO.cada / 3) indices.pop();
+        indices.push(coords.length - 1);
+
+        // Dirección del bus en cada punto: de 30 m antes a 30 m después
+        let rumbos = indices.map(function (i) {
+            let a = i;
+            let b = i;
+            while (a > 0 && entre(a, i) < 30) a--;
+            while (b < coords.length - 1 && entre(i, b) < 30) b++;
+            return a === b ? null : rumbo(coords[a], coords[b]);
+        });
+
+        function conRodeo(par, j) {
+            return par.metros > 1.5 * entre(indices[j], indices[j + 1]) + 100;
+        }
+
+        function armar(pares, rodeos) {
+            const linea = [];
+            let metros = 0;
+            pares.forEach(function (par, j) {
+                let parte = par.coords;
+                let largo = par.metros;
+                if (rodeos[j]) {
+                    parte = coords.slice(indices[j], indices[j + 1] + 1);
+                    largo = entre(indices[j], indices[j + 1]);
+                }
+                metros += largo;
+                Array.prototype.push.apply(linea, linea.length ? parte.slice(1) : parte);
+            });
+            return { coords: linea, km: metros / 1000 };
+        }
+
+        let ronda = 0;
+        function intentar() {
+            const puntos = indices.map(function (i) { return coords[i]; });
+            return paresPorCalles(puntos, rumbos)
+                .catch(function (e) {
+                    // Algún punto no tiene calle en su dirección: se traza sin direcciones
+                    if (!rumbos) throw e;
+                    rumbos = null;
+                    return paresPorCalles(puntos, null);
+                })
+                .then(function (pares) {
+                    const rodeos = pares.map(conRodeo);
+                    const quitar = {};
+                    let hay = false;
+                    for (let j = 1; j < indices.length - 1; j++) {
+                        if (rodeos[j - 1] && rodeos[j]) { quitar[j] = true; hay = true; j++; }
+                    }
+                    if (!hay || ++ronda >= GRABADO.rondas) return armar(pares, rodeos);
+                    const queda = function (v, k) { return !quitar[k]; };
+                    indices = indices.filter(queda);
+                    if (rumbos) rumbos = rumbos.filter(queda);
+                    return intentar();
+                });
+        }
+        return intentar();
+    }
+
+    // Si el servicio de mapas no responde, queda lo grabado tal cual
+    function grabadoPorLasCalles(coords) {
+        return porLasCalles(coords).catch(function () {
+            return { coords: coords, km: longitudKm(coords), sinAjustar: true };
+        });
+    }
+
     // Ida (inicio -> retorno) y vuelta (retorno -> fin) se trazan aparte, así la vuelta toma sus propias
     // calles (sentidos de las vías), y se guardan juntas en una línea con el índice del retorno.
     // Si el fin no es el inicio, también el traslado fin -> inicio (sin pasajeros) para empezar otra vuelta.
@@ -1269,28 +1402,32 @@ document.addEventListener('DOMContentLoaded', function () {
                 marcar(null);
                 ponerPasos(datos.puntos_paso);
 
-                // Lo que no se grabó (la vuelta o el traslado al inicio) se traza por las calles
+                // Lo grabado se lleva a las calles; lo que no se grabó (la vuelta o el traslado al inicio) se traza
                 const a = editor.origen.getLatLng();
                 const b = editor.destino.getLatLng();
                 const peticion = ++editor.peticion;
                 editor.trazando = true;
                 actualizarEstado();
                 return Promise.all([
-                    soloIda ? tramo(b, a, []) : null,
+                    grabadoPorLasCalles(soloIda ? coords : coords.slice(0, datos.indice_retorno + 1)),
+                    soloIda ? tramo(b, a, []) : grabadoPorLasCalles(coords.slice(datos.indice_retorno)),
                     datos.fin_es_origen ? null : tramo(puntoFinal().getLatLng(), a, []),
                 ]).then(function (tramos) {
                     if (peticion !== editor.peticion) return;
                     editor.trazando = false;
-                    const completa = soloIda ? coords.concat(tramos[0].coords.slice(1)) : coords;
-                    const km = datos.km + (soloIda ? tramos[0].km : 0);
-                    dibujar(completa, km, soloIda ? coords.length - 1 : datos.indice_retorno, false,
-                        tramos[1] ? tramos[1].coords : null);
+                    // El primer punto de la vuelta es el último de la ida: no se repite
+                    const ida = tramos[0].coords;
+                    dibujar(ida.concat(tramos[1].coords.slice(1)), tramos[0].km + tramos[1].km, ida.length - 1, false,
+                        tramos[2] ? tramos[2].coords : null);
                     // El tiempo real del bus es mejor que el calculado
                     editor.duracionManual = !soloIda && datos.minutos > 1 && datos.minutos <= 1440;
                     if (editor.duracionManual) campo.duracion.value = datos.minutos;
                     actualizarDuracion();
                     editor.nota = (datos.retorno_marcado ? 'Cargado con el retorno que marcó el conductor.'
                         : 'Cargado. El retorno es el punto más lejano del inicio.')
+                        + (tramos[0].sinAjustar || tramos[1].sinAjustar
+                            ? ' No pudimos ajustarlo a las calles (el servicio de mapas no respondió): se ve como lo grabó el GPS.'
+                            : '')
                         + ' Si el bus da la vuelta en otro sitio, usa «Elegir retorno en la línea».';
                     actualizarEstado();
                 });

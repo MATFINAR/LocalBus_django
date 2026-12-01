@@ -533,6 +533,50 @@ a.accion {
     background: var(--ruta);
 }
 
+/* Demora reportada que puede afectar la ruta elegida: círculo rojo con reloj. Si se reportó en otra ruta que
+   pasa a 500 m, va en blanco con borde punteado (afecta, pero no es de esta ruta). El blanco es fijo, como el
+   borde de la línea: va sobre el mapa también en el tema oscuro. */
+.demora-marker {
+    background: transparent;
+}
+
+.punto-demora {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    box-sizing: border-box;
+    border: 2px solid #FFFFFF;
+    border-radius: 50%;
+    background: var(--rojo);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+    animation: aparecer-escala 0.3s var(--suave) backwards;
+}
+
+.punto-demora svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: #FFFFFF;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+}
+
+.punto-demora.cercana {
+    border-style: dashed;
+    background: #FFFFFF;
+}
+
+.punto-demora.cercana svg {
+    stroke: var(--rojo);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .punto-demora {
+        animation: none;
+    }
+}
+
 .user-location-marker {
     background: transparent;
 }

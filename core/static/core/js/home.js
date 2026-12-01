@@ -3,6 +3,7 @@ let userMarker;
 let currentFilter = "all";
 let currentSearchTerm = "";
 let rutasData = [];
+let demorasData = [];   // dónde se reportaron demoras y qué rutas pueden estar afectando (se pintan al elegir ruta)
 let routeLayers = [];
 let rutaSeleccionada = null;
 const RADIO_CERCANAS_M = 1000;  // "Cercanas a mí": rutas cuyo recorrido pasa a 1 km o menos
@@ -262,6 +263,8 @@ function cargarRutasDesdeBackend() {
     if (rutasScript && rutasScript.textContent) {
         try {
             rutasData = JSON.parse(rutasScript.textContent);
+            const demorasScript = document.getElementById('demoras-data');
+            try { demorasData = demorasScript ? JSON.parse(demorasScript.textContent) || [] : []; } catch (e) { demorasData = []; }
             console.log(`✅ ${rutasData.length} rutas cargadas`);
 
             if (rutasData.length > 0) {
@@ -385,7 +388,33 @@ function dibujarRuta(ruta) {
             .bindPopup(`<strong>Fin</strong><br>${escaparHtml(ruta.fin)}`));
     }
 
+    dibujarDemoras(ruta);
     map.fitBounds(L.latLngBounds(coords).pad(0.1));
+}
+
+// Demoras reportadas que pueden estar afectando la ruta: en ella o a 500 m de su trazado
+function demorasDeRuta(id) {
+    return demorasData.filter(d => (d.rutas || []).indexOf(id) !== -1);
+}
+
+function dibujarDemoras(ruta) {
+    const demoras = demorasDeRuta(ruta.id);
+    demoras.forEach((d, i) => {
+        const enLaRuta = (d.directas || []).indexOf(ruta.id) !== -1;
+        const icono = L.divIcon({
+            className: 'demora-marker',
+            html: `<div class="punto-demora${enLaRuta ? '' : ' cercana'}" style="animation-delay: ${0.8 + i * 0.05}s">` +
+                  '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></svg></div>',
+            iconSize: [28, 28],
+            popupAnchor: [0, -14]
+        });
+        const donde = enLaRuta ? 'Reportada en esta ruta'
+            : `Reportada en ${escaparHtml(d.ruta_codigo)} · ${escaparHtml(d.ruta)}, a 500 m o menos de esta ruta`;
+        routeLayers.push(L.marker([d.lat, d.lng], { icon: icono, title: 'Demora: ' + d.descripcion, zIndexOffset: 500 })
+            .addTo(map)
+            .bindPopup(`<strong>Demora</strong> · hace ${escaparHtml(d.hace)}<br>${escaparHtml(d.descripcion)}` +
+                       `<br><small>${donde}</small>`));
+    });
 }
 
 // Texto del panel: qué hacer si no hay ruta elegida, o qué ruta se ve y cuántos buses tiene
@@ -406,8 +435,10 @@ function actualizarAvisoMapa() {
     }
     const buses = Object.keys(busMarkers).length;
     const sinTrazado = !ruta.coordenadas || ruta.coordenadas.length === 0;
+    const demoras = new Set(demorasDeRuta(ruta.id).map(d => d.alerta)).size;
     escribirAviso(`${nombre}: ` + (sinTrazado ? 'sin recorrido trazado. ' : '') +
-        (buses === 0 ? 'sin buses en vivo' : buses === 1 ? '1 bus en vivo' : buses + ' buses en vivo'),
+        (buses === 0 ? 'sin buses en vivo' : buses === 1 ? '1 bus en vivo' : buses + ' buses en vivo') +
+        (demoras === 0 ? '' : demoras === 1 ? ' · 1 demora reportada' : ` · ${demoras} demoras reportadas`),
         buses > 0 ? 'en-vivo' : '');
 }
 
