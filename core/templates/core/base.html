@@ -173,9 +173,7 @@
 
                         <li class="base-nav-item"><a href="/backup/" class="base-nav-link"
                                 {% if request.path == '/backup/' %}aria-current="page" {% endif %}onclick="closeHeader()">Backup</a></li>
-
-                        <li class="base-nav-item"><a href="/simulacion" class="base-nav-link"
-                                {% if request.path == '/simulacion/' %}aria-current="page" {% endif %}onclick="closeHeader()">Simulación de buses</a></li>
+                        <!-- Simulación de buses no va en la barra: se abre con doble clic en el título de Turnos -->
                         {% endif %}
 
                         <li class="base-nav-item"><a href="/acerca_de" class="base-nav-link"

@@ -6,6 +6,15 @@
 document.addEventListener('DOMContentLoaded', function () {
     'use strict';
 
+    // ---------- Acceso oculto: doble clic en el título abre la simulación de buses (no está en la barra) ----------
+    const titulo = document.getElementById('tuTitulo');
+    if (titulo) {
+        titulo.addEventListener('dblclick', function () {
+            window.getSelection().removeAllRanges(); // el doble clic no deja la palabra seleccionada
+            window.location.href = '/simulacion/';
+        });
+    }
+
     // ---------- Día: la fecha se aplica al elegirla ----------
     const fechaDia = document.getElementById('tuFecha');
     if (fechaDia) {
