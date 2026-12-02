@@ -152,8 +152,8 @@
                         <li class="base-nav-item"><a href="/" class="base-nav-link"
                                 {% if request.path == '/' %}aria-current="page" {% endif %}onclick="closeHeader()">Mapa</a></li>
 
-                        <li class="base-nav-item"><a href="/alertas" class="base-nav-link"
-                                {% if request.path == '/alertas/' %}aria-current="page" {% endif %}onclick="closeHeader()">Alertas</a></li>
+                        <li class="base-nav-item"><a href="/alertas{% if alertas_empresa_nuevas %}/?vista=empresa{% endif %}" class="base-nav-link"
+                                {% if request.path == '/alertas/' %}aria-current="page" {% endif %}onclick="closeHeader()">Alertas{% if alertas_empresa_nuevas %} <span class="base-nav-contador" id="navAlertasEmpresa">{{ alertas_empresa_nuevas }}<span class="base-oculto"> de la empresa sin ver</span></span>{% endif %}</a></li>
 
                         <li class="base-nav-item"><a href="/rutas" class="base-nav-link"
                                 {% if request.path == '/rutas/' %}aria-current="page" {% endif %}onclick="closeHeader()">Rutas</a></li>

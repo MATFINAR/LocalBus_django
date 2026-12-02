@@ -311,3 +311,415 @@ class DemorasEnMapaTests(TestCase):
         html = self.client.get('/').content.decode()
         self.assertIn('id="demoras-data"', html)
         self.assertIn('Trancón', html)
+
+
+# ================= ALERTAS DE LA EMPRESA (core/alertas_empresa.py) =================
+
+from io import StringIO
+
+from django.core.cache import cache
+from django.core.management import call_command
+
+from . import alertas_empresa
+from .models import AlertaEmpresa, Bus, Conductor, Mensaje, Turno, UbicacionBus
+
+
+@override_settings(ALLOWED_HOSTS=['testserver'], STORAGES=SIN_MANIFIESTO)
+class AlertasEmpresaTests(TestCase):
+    """Cada situación de la operación sale como alerta de la empresa, una sola vez mientras dure."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.empresa = Empresa.objects.create(nombre='Norte', nit='10')
+        cls.otra = Empresa.objects.create(nombre='Sur', nit='20')
+        # Norte-sur de 6.20 a 6.22 (2,2 km): el inicio queda en 6.20. Vuelta de 40 min (solo ida trazada x 2)
+        cls.ruta = Ruta.objects.create(empresa=cls.empresa, nombre='Centro', codigo='C1', origen='A', destino='B',
+                                       geometria_ruta=_linea(-75.570), duracion_estimada_minutos=20)
+        cls.bus = Bus.objects.create(empresa=cls.empresa, placa='AAA111')
+        cls.bus2 = Bus.objects.create(empresa=cls.empresa, placa='BBB222')
+        cls.conductor = Conductor.objects.create(empresa=cls.empresa, nombre='Luis', telefono='1', email='l@x.co',
+                                                 cedula='1', contrasena='x')
+        cls.conductor2 = Conductor.objects.create(empresa=cls.empresa, nombre='Eva', telefono='2', email='e@x.co',
+                                                  cedula='2', contrasena='x')
+        cls.admin = User.objects.create_user('admin_norte')
+        Administrador.objects.create(user=cls.admin, empresa=cls.empresa)
+        cls.admin_otra = User.objects.create_user('admin_sur')
+        Administrador.objects.create(user=cls.admin_otra, empresa=cls.otra)
+        cls.pasajero = Usuario.objects.create(email='q@x.co', contrasena='x', nombre='Ana', nickName='ana2')
+
+    def setUp(self):
+        cache.clear()
+        self.ahora = timezone.now()
+
+    def turno(self, hace_min, bus=None, conductor=None):
+        return Turno.objects.create(conductor=conductor or self.conductor, bus=bus or self.bus, ruta=self.ruta,
+                                    inicio=self.ahora - timedelta(minutes=hace_min),
+                                    fin=self.ahora + timedelta(hours=4))
+
+    def punto(self, lat, hace_seg, bus=None, lon=-75.570):
+        p = UbicacionBus.objects.create(bus=bus or self.bus, ruta=self.ruta, latitud=lat, longitud=lon)
+        UbicacionBus.objects.filter(pk=p.pk).update(timestamp=self.ahora - timedelta(seconds=hace_seg))
+
+    def andando(self, desde_seg, hasta_seg=0, bus=None, lat=6.205, paso=0.0004, cada=10):
+        """Puntos cada `cada` s subiendo hacia el norte por la ruta (`paso` grados entre puntos)."""
+        for i, s in enumerate(range(desde_seg, hasta_seg - 1, -cada)):
+            self.punto(lat + i * paso, s, bus)
+
+    def revisar(self):
+        alertas_empresa.revisar(self.empresa, self.ahora)
+        return {a.tipo: a for a in AlertaEmpresa.objects.filter(empresa=self.empresa, vigente=True)}
+
+    # ---------- Buses y turnos ----------
+    def test_turno_que_no_arranco(self):
+        self.turno(15)
+        self.assertIn('turno_sin_iniciar', self.revisar())
+
+    def test_turno_recien_empezado_no_avisa(self):
+        self.turno(5)
+        self.assertEqual(self.revisar(), {})
+
+    def test_bus_sin_senal(self):
+        self.turno(30)
+        self.andando(1200, 420)
+        tipos = self.revisar()
+        self.assertIn('sin_senal', tipos)
+        self.assertNotIn('turno_sin_iniciar', tipos)
+        self.assertNotIn('ruta_sin_buses', tipos)   # con un solo turno basta el aviso del bus
+
+    def test_ruta_sin_buses(self):
+        self.turno(30)
+        self.turno(30, bus=self.bus2, conductor=self.conductor2)
+        self.andando(1200, 420)
+        tipos = self.revisar()
+        self.assertIn('ruta_sin_buses', tipos)
+        self.assertIn('sin_senal', tipos)
+        self.assertIn('turno_sin_iniciar', tipos)
+
+    def test_bus_fuera_de_ruta_y_se_normaliza(self):
+        self.turno(30)
+        for s in (110, 80, 50, 20, 5):
+            self.punto(6.21, s, lon=-75.575)   # ≈550 m al oeste de la ruta
+        alerta = self.revisar()['fuera_ruta']
+        self.assertIn('AAA111', alerta.descripcion)
+        self.assertIsNotNone(alerta.latitud)
+
+        self.punto(6.21, 0)                    # volvió a la ruta
+        self.assertNotIn('fuera_ruta', self.revisar())
+        alerta.refresh_from_db()
+        self.assertFalse(alerta.vigente)
+        self.assertIsNotNone(alerta.normalizada)
+        self.assertEqual(alerta.estado, 'Resuelta')   # se resuelve sola: no hay que hacerlo a mano
+        self.assertIsNotNone(alerta.resuelta)
+
+    def test_un_desvio_corto_no_avisa(self):
+        self.turno(30)
+        self.punto(6.21, 20, lon=-75.575)
+        self.punto(6.21, 5, lon=-75.575)
+        self.assertNotIn('fuera_ruta', self.revisar())
+
+    def test_bus_detenido_en_el_recorrido(self):
+        self.turno(30)
+        for s in range(660, -1, -30):
+            self.punto(6.21, s)
+        self.assertIn('detenido', self.revisar())
+
+    def test_detenido_en_el_inicio_no_avisa(self):
+        self.turno(30)
+        for s in range(660, -1, -30):
+            self.punto(6.2001, s)
+        self.assertNotIn('detenido', self.revisar())
+
+    def test_retraso_en_la_vuelta(self):
+        self.turno(120)
+        self.punto(6.2001, 70 * 60)                    # pasó por el inicio hace 70 min (la vuelta toma 40)
+        self.andando(65 * 60, 0, cada=120, paso=0.0001)
+        tipos = self.revisar()
+        self.assertIn('retraso', tipos)
+        self.assertIn('hace 1 h 10 min', tipos['retraso'].descripcion)
+
+    def test_sin_retraso_si_paso_hace_poco(self):
+        self.turno(120)
+        self.andando(65 * 60, 0, cada=120, paso=0.0001)
+        self.punto(6.2001, 20 * 60)
+        self.assertNotIn('retraso', self.revisar())
+
+    def test_buses_amontonados(self):
+        self.turno(30)
+        self.turno(30, bus=self.bus2, conductor=self.conductor2)
+        self.andando(60, 0, lat=6.205)
+        self.andando(60, 0, bus=self.bus2, lat=6.2058)   # ≈90 m detrás
+        alerta = self.revisar()['amontonados']
+        self.assertIn('AAA111', alerta.descripcion)
+        self.assertIn('BBB222', alerta.descripcion)
+
+    def test_hueco_entre_salidas(self):
+        # Dos buses: sale uno cada 20 min; ninguno pasa por el inicio en más de 40
+        self.turno(120)
+        self.turno(120, bus=self.bus2, conductor=self.conductor2)
+        self.andando(65 * 60, 0, cada=120, paso=0.0001)
+        self.andando(65 * 60, 0, bus=self.bus2, lat=6.207, cada=120, paso=0.0001)
+        self.assertIn('hueco', self.revisar())
+
+    # ---------- Pasajeros y mensajes ----------
+    def reporte(self, hace_min, **extra):
+        a = Alerta.objects.create(usuario=self.pasajero, ruta=self.ruta, tipo='delay', descripcion='Trancón', **extra)
+        Alerta.objects.filter(pk=a.pk).update(fecha_creacion=self.ahora - timedelta(minutes=hace_min))
+        return a
+
+    def test_muchos_reportes_en_una_hora(self):
+        for m in (5, 20, 40):
+            self.reporte(m, estado='Cancelada')
+        self.assertIn('muchos_reportes', self.revisar())
+
+    def test_alerta_sin_revisar_se_resuelve_sola_al_publicarla(self):
+        reporte = self.reporte(15)
+        alerta = self.revisar()['alerta_sin_revisar']
+        self.assertEqual(alerta.alerta_id, reporte.pk)
+
+        reporte.estado = 'En_proceso'
+        reporte.save()
+        self.assertNotIn('alerta_sin_revisar', self.revisar())
+        alerta.refresh_from_db()
+        self.assertEqual(alerta.estado, 'Resuelta')
+
+    def test_reporte_reciente_no_avisa(self):
+        self.reporte(5)
+        self.assertNotIn('alerta_sin_revisar', self.revisar())
+
+    def test_alerta_en_proceso_hace_mas_de_24_horas(self):
+        a = Alerta.objects.create(empresa=self.empresa, ruta=self.ruta, tipo='warning', descripcion='Obra',
+                                  estado='En_proceso')
+        Alerta.objects.filter(pk=a.pk).update(fecha_publicacion=self.ahora - timedelta(hours=25))
+        self.assertIn('alerta_en_proceso', self.revisar())
+
+    def test_mensaje_sin_leer(self):
+        m = Mensaje.objects.create(conductor=self.conductor, de_empresa=False, texto='Se pinchó una llanta')
+        Mensaje.objects.filter(pk=m.pk).update(creado=self.ahora - timedelta(minutes=12))
+        alerta = self.revisar()['mensaje_sin_leer']
+        Mensaje.objects.filter(pk=m.pk).update(leido=self.ahora)
+        self.revisar()
+        alerta.refresh_from_db()
+        self.assertEqual(alerta.estado, 'Resuelta')
+
+    # ---------- Ciclo de vida ----------
+    def test_no_se_repite_mientras_dura_aunque_se_vea(self):
+        self.turno(15)
+        self.revisar()
+        self.revisar()
+        self.assertEqual(AlertaEmpresa.objects.filter(tipo='turno_sin_iniciar').count(), 1)
+        AlertaEmpresa.objects.update(estado='Vista')
+        self.revisar()
+        alerta = AlertaEmpresa.objects.get(tipo='turno_sin_iniciar')
+        self.assertEqual((alerta.estado, alerta.vigente), ('Vista', True))
+
+    def test_avisos_que_ya_pasaron_y_quedaron_abiertos_se_cierran(self):
+        # Versiones anteriores dejaban avisos no vigentes en «Vista» o «Nueva»: no se cerraban nunca
+        hace = self.ahora - timedelta(hours=2)
+        vista = AlertaEmpresa.objects.create(empresa=self.empresa, tipo='alerta_en_proceso', clave='alerta_en_proceso:1',
+                                             descripcion='x', estado='Vista', vigente=False, normalizada=hace)
+        nueva = AlertaEmpresa.objects.create(empresa=self.empresa, tipo='mensaje_sin_leer', clave='mensaje_sin_leer:1',
+                                             descripcion='x', estado='Nueva', vigente=False)
+        otra = AlertaEmpresa.objects.create(empresa=self.otra, tipo='hueco', clave='hueco:ruta:1', descripcion='x',
+                                            estado='Vista', vigente=False)
+        self.revisar()
+        vista.refresh_from_db(), nueva.refresh_from_db(), otra.refresh_from_db()
+        self.assertEqual((vista.estado, vista.resuelta), ('Resuelta', hace))
+        self.assertEqual(nueva.estado, 'Resuelta')
+        self.assertIsNotNone(nueva.resuelta)
+        self.assertEqual(otra.estado, 'Vista')   # cada empresa revisa solo las suyas
+
+    def test_si_vuelve_a_pasar_sale_otra(self):
+        self.turno(30)
+        for s in (110, 80, 50, 20, 5):
+            self.punto(6.21, s, lon=-75.575)
+        self.revisar()
+        self.punto(6.21, 0)
+        self.revisar()
+        self.ahora += timedelta(minutes=5)
+        for s in (110, 80, 50, 20, 5):
+            self.punto(6.21, s, lon=-75.575)
+        self.revisar()
+        self.assertEqual(AlertaEmpresa.objects.filter(tipo='fuera_ruta').count(), 2)
+
+    # ---------- Página y API ----------
+    def test_api_lista_y_marcar_vista(self):
+        self.turno(15)
+        self.client.force_login(self.admin)
+        datos = self.client.get('/api/alertas-empresa/').json()
+        self.assertEqual(datos['nuevas'], 1)
+        alerta = datos['alertas'][0]
+        self.assertTrue(alerta['critica'])
+
+        r = self.client.post(f'/api/alertas-empresa/{alerta["id"]}/estado/', {'estado': 'Vista'})
+        self.assertEqual(r.json()['nuevas'], 0)
+        self.assertEqual(AlertaEmpresa.objects.get(pk=alerta['id']).estado, 'Vista')
+
+    def test_no_se_resuelven_a_mano(self):
+        self.turno(15)
+        self.revisar()
+        alerta = AlertaEmpresa.objects.get()
+        self.client.force_login(self.admin)
+        for estado in ('Resuelta', 'Nueva'):
+            r = self.client.post(f'/api/alertas-empresa/{alerta.pk}/estado/', {'estado': estado})
+            self.assertEqual(r.status_code, 400)
+        alerta.refresh_from_db()
+        self.assertEqual((alerta.estado, alerta.vigente), ('Nueva', True))
+
+    def test_api_dice_que_se_puede_hacer_desde_el_aviso(self):
+        self.turno(15)
+        reporte = self.reporte(15)
+        self.client.force_login(self.admin)
+        avisos = {a['tipo']: a for a in self.client.get('/api/alertas-empresa/').json()['alertas']}
+        conductor = avisos['turno_sin_iniciar']['conductores'][0]
+        self.assertEqual((conductor['id'], conductor['placa']), (self.conductor.pk, 'AAA111'))
+        self.assertIn('telefono', conductor)                           # para el botón «Llamar»
+        self.assertTrue(avisos['turno_sin_iniciar']['mapa'])          # la ruta tiene trazado
+        self.assertEqual(avisos['alerta_sin_revisar']['alerta'], reporte.pk)
+        self.assertEqual(avisos['alerta_sin_revisar']['conductores'], [])
+
+    def test_mapa_del_aviso_trae_la_ruta_y_los_buses(self):
+        self.turno(30)
+        self.turno(30, bus=self.bus2, conductor=self.conductor2)
+        self.andando(60, 0, lat=6.205)
+        self.andando(60, 0, bus=self.bus2, lat=6.2058)
+        self.revisar()
+        aviso = AlertaEmpresa.objects.get(tipo='amontonados')
+        self.client.force_login(self.admin)
+        datos = self.client.get(f'/api/alertas-empresa/{aviso.pk}/mapa/').json()
+        self.assertEqual(datos['ruta']['codigo'], 'C1')
+        self.assertEqual(datos['ruta']['linea'][0], [6.2, -75.57])   # [lat, lng] para Leaflet
+        self.assertEqual({b['placa'] for b in datos['buses']}, {'AAA111', 'BBB222'})
+        self.assertEqual(datos['sin_ubicacion'], [])
+        self.assertEqual(datos['punto']['texto'], 'Dónde se detectó')
+
+        # Desde el aviso se le puede escribir a los dos conductores
+        datos = self.client.get('/api/alertas-empresa/').json()
+        conductores = next(a for a in datos['alertas'] if a['tipo'] == 'amontonados')['conductores']
+        self.assertEqual([c['placa'] for c in conductores], ['AAA111', 'BBB222'])
+
+        self.client.force_login(self.admin_otra)
+        self.assertEqual(self.client.get(f'/api/alertas-empresa/{aviso.pk}/mapa/').status_code, 404)
+
+    def test_mapa_de_ruta_sin_buses_trae_los_buses_de_turno(self):
+        self.turno(15)
+        self.turno(15, bus=self.bus2, conductor=self.conductor2)
+        aviso = self.revisar()['ruta_sin_buses']
+        self.client.force_login(self.admin)
+        datos = self.client.get(f'/api/alertas-empresa/{aviso.pk}/mapa/').json()
+        self.assertEqual(datos['sin_ubicacion'], ['AAA111', 'BBB222'])
+
+    def test_chat_trae_los_ultimos_y_los_deja_leidos(self):
+        for i in range(35):
+            Mensaje.objects.create(conductor=self.conductor, de_empresa=bool(i % 2), texto=f'm{i}')
+        self.client.force_login(self.admin)
+        datos = self.client.get(f'/api/alertas-empresa/chat/{self.conductor.pk}/').json()
+        self.assertEqual(len(datos['mensajes']), 30)
+        self.assertEqual(datos['mensajes'][-1]['texto'], 'm34')       # los más nuevos, en orden
+        self.assertTrue(datos['hay_mas'])
+        self.assertFalse(Mensaje.objects.filter(de_empresa=False, leido__isnull=True).exists())
+
+        self.client.force_login(self.admin_otra)
+        self.assertEqual(self.client.get(f'/api/alertas-empresa/chat/{self.conductor.pk}/').status_code, 404)
+
+    def test_al_leer_el_chat_el_aviso_se_cierra_sin_esperar(self):
+        m = Mensaje.objects.create(conductor=self.conductor, de_empresa=False, texto='Llanta pinchada')
+        Mensaje.objects.filter(pk=m.pk).update(creado=self.ahora - timedelta(minutes=12))
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get('/api/alertas-empresa/').json()['nuevas'], 1)
+        self.client.get(f'/api/alertas-empresa/chat/{self.conductor.pk}/')
+        # Sin ?ahora=1 esperaría la próxima revisión (30 s); con él, se cierra ya
+        self.assertEqual(self.client.get('/api/alertas-empresa/').json()['nuevas'], 1)
+        self.assertEqual(self.client.get('/api/alertas-empresa/?ahora=1').json()['nuevas'], 0)
+
+    def test_publicar_desde_el_aviso_lo_cierra(self):
+        # El atajo «Publicar en el mapa» envía lo mismo que el detalle: /estadoAlerta/<id>/ con estado=En_proceso
+        reporte = self.reporte(15)
+        aviso = self.revisar()['alerta_sin_revisar']
+        self.client.force_login(self.admin)
+        r = self.client.post(f'/estadoAlerta/{reporte.pk}/', {'estado': 'En_proceso'})
+        self.assertRedirects(r, '/alertas/', fetch_redirect_response=False)
+        reporte.refresh_from_db()
+        self.assertEqual(reporte.estado, 'En_proceso')
+        self.revisar()
+        aviso.refresh_from_db()
+        self.assertEqual(aviso.estado, 'Resuelta')
+
+    def test_responder_desde_el_chat_del_aviso(self):
+        self.client.force_login(self.admin)
+        r = self.client.post(f'/mensajes/{self.conductor.pk}/enviar/', {'texto': '¿Qué pasó con la ruta?'},
+                             HTTP_X_REQUESTED_WITH='fetch')
+        self.assertEqual(r.json()['mensaje']['texto'], '¿Qué pasó con la ruta?')
+        self.assertTrue(Mensaje.objects.filter(conductor=self.conductor, de_empresa=True).exists())
+
+    def test_otra_empresa_no_la_ve_ni_la_cambia(self):
+        self.turno(15)
+        self.revisar()
+        alerta = AlertaEmpresa.objects.get()
+        self.client.force_login(self.admin_otra)
+        self.assertEqual(self.client.get('/api/alertas-empresa/').json()['alertas'], [])
+        r = self.client.post(f'/api/alertas-empresa/{alerta.pk}/estado/', {'estado': 'Vista'})
+        self.assertEqual(r.status_code, 404)
+
+    def test_comando_sin_alertas_de_pasajeros_no_crea_esos_ejemplos(self):
+        salida = StringIO()
+        call_command('alertas_empresa_ejemplo', empresa=self.empresa.pk, stdout=salida)
+        tipos = set(AlertaEmpresa.objects.values_list('tipo', flat=True))
+        self.assertNotIn('alerta_sin_revisar', tipos)
+        self.assertNotIn('alerta_en_proceso', tipos)
+        self.assertIn('ninguna alerta pendiente', salida.getvalue())
+
+    def test_ver_una_alerta_vieja_desde_el_aviso(self):
+        vieja = Alerta.objects.create(empresa=self.empresa, ruta=self.ruta, tipo='warning', descripcion='Ya pasó',
+                                      estado='Resuelta')
+        Alerta.objects.filter(pk=vieja.pk).update(fecha_creacion=self.ahora - timedelta(days=60))
+        self.client.force_login(self.admin)
+        marca = f'data-id="{vieja.pk}"'
+        self.assertNotContains(self.client.get('/alertas/'), marca)                 # fuera de los 7 días
+        self.assertContains(self.client.get(f'/alertas/?ver={vieja.pk}'), marca)   # pedida desde el aviso
+        self.client.force_login(self.admin_otra)
+        self.assertNotContains(self.client.get(f'/alertas/?ver={vieja.pk}'), marca)
+
+    def test_pasajero_no_entra(self):
+        self.assertEqual(self.client.get('/api/alertas-empresa/').status_code, 403)
+
+    def test_pagina_y_menu_muestran_las_nuevas(self):
+        self.turno(15)
+        self.client.force_login(self.admin)
+        r = self.client.get('/alertas/')
+        self.assertContains(r, 'De la empresa')
+        self.assertContains(r, 'id="navAlertasEmpresa"')
+        self.assertContains(r, 'alertas_empresa.js')
+
+    def test_comando_de_ejemplo(self):
+        pendiente = self.reporte(5)
+        publicada = Alerta.objects.create(empresa=self.empresa, ruta=self.ruta, tipo='warning', descripcion='Obra',
+                                          estado='En_proceso')
+        call_command('alertas_empresa_ejemplo', empresa=self.empresa.pk, stdout=StringIO())
+        call_command('alertas_empresa_ejemplo', empresa=self.empresa.pk, stdout=StringIO())
+        self.assertEqual(AlertaEmpresa.objects.filter(empresa=self.empresa).count(), len(AlertaEmpresa.TIPOS))
+        avisos = {a.tipo: a for a in AlertaEmpresa.objects.all()}
+        self.assertEqual(avisos['alerta_sin_revisar'].alerta, pendiente)    # una alerta en el estado del aviso
+        self.assertEqual(avisos['alerta_en_proceso'].alerta, publicada)
+        self.revisar()   # la operación no las cierra
+        self.assertEqual(AlertaEmpresa.objects.filter(vigente=True, clave__startswith='ejemplo:').count(),
+                         len(AlertaEmpresa.TIPOS))
+
+        # Se cierran como las reales al atender su alerta de pasajero o abrir el chat
+        Alerta.objects.filter(pk=pendiente.pk).update(estado='En_proceso')
+        Alerta.objects.filter(pk=publicada.pk).update(estado='Resuelta')
+        self.revisar()
+        self.client.force_login(self.admin)
+        self.client.get(f'/api/alertas-empresa/chat/{avisos["mensaje_sin_leer"].conductor_id}/')
+        cerradas = set(AlertaEmpresa.objects.filter(estado='Resuelta', vigente=False).values_list('tipo', flat=True))
+        self.assertEqual(cerradas, {'alerta_sin_revisar', 'alerta_en_proceso', 'mensaje_sin_leer'})
+
+        # Las demás, al día
+        AlertaEmpresa.objects.update(creada=self.ahora - timedelta(hours=25))
+        self.revisar()
+        self.assertFalse(AlertaEmpresa.objects.exclude(estado='Resuelta').exists())
+        # Si se vuelve a correr, salen de nuevo
+        call_command('alertas_empresa_ejemplo', empresa=self.empresa.pk, stdout=StringIO())
+        # (ya no hay ninguna pendiente: la de «sin revisar» no sale; la que se publicó sirve para «en proceso»)
+        self.assertEqual(AlertaEmpresa.objects.filter(vigente=True).count(), len(AlertaEmpresa.TIPOS) - 1)
+        call_command('alertas_empresa_ejemplo', empresa=self.empresa.pk, borrar=True, stdout=StringIO())
+        self.assertFalse(AlertaEmpresa.objects.exists())

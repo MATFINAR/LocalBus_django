@@ -1392,3 +1392,316 @@
     max-height: 50vh;
     margin-top: 0.75rem;
 }
+
+/* ---------- De la empresa: alertas de la operación (alertas_empresa.js) ---------- */
+/* En esta vista no aplican los filtros, el lote ni los avisos de otras empresas */
+.alertas--empresa .al-barra,
+.alertas--empresa .al-lote,
+.alertas--empresa .al-cercanas,
+.alertas--empresa .al-nota--recorte,
+.alertas--empresa .al-filtro-mensaje {
+    display: none !important;
+}
+
+.al-cuenta--critica {
+    color: var(--sobre-color);
+    background: var(--rojo-interfaz);
+}
+
+.ae {
+    margin-top: 1.25rem;
+    animation: al-entra 0.4s var(--suave) both;
+}
+
+.ae-filtros {
+    margin-top: 0.75rem;
+}
+
+.ae-barra {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin-top: 0.85rem;
+}
+
+.ae-estado {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--gris-texto);
+}
+
+.ae-todas-vistas {
+    padding: 0.45rem 0.9rem;
+    font-size: 0.9rem;
+}
+
+.ae-lista {
+    display: grid;
+    gap: 0.75rem;
+    margin: 1rem 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.ae-item {
+    --gravedad: var(--amarillo);
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.9rem 1.1rem 0.8rem;
+    background: var(--blanco);
+    border: 1px solid var(--linea);
+    border-left: 5px solid var(--gravedad);
+    border-radius: 3px;
+    animation: al-entra 0.3s var(--suave) both;
+}
+
+.ae-item--critica { --gravedad: var(--rojo-interfaz); }
+.ae-item--resuelta { --gravedad: var(--verde); }
+
+/* Sin ver: fondo de concreto para distinguirla de las que ya se vieron */
+.ae-item--nueva {
+    background: var(--concreto);
+}
+
+.ae-tope {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 0.6rem;
+}
+
+.ae-tipo {
+    font: 700 1.15rem/1.15 var(--fuente-titulo);
+    letter-spacing: 0.01em;
+}
+
+.ae-gravedad {
+    padding: 0.15rem 0.45rem;
+    font: 700 0.8rem/1 var(--fuente-titulo);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--sobre-color);
+    background: var(--rojo-interfaz);
+    border-radius: 3px;
+}
+
+.ae-tope .al-hora {
+    margin-left: auto;
+}
+
+.ae-descripcion {
+    margin: 0;
+    font-size: 0.95rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.ae-datos {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem 0.75rem;
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--gris-texto);
+}
+
+.ae-datos .al-placa {
+    color: var(--sobre-color);
+}
+
+.ae-nota {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--gris-texto);
+}
+
+.ae-nota--ok {
+    font-weight: 700;
+    color: var(--verde);
+}
+
+.ae-pie {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 0.75rem;
+    padding-top: 0.55rem;
+    border-top: 1px solid var(--linea);
+}
+
+.ae-acciones {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.9rem;
+}
+
+.ae-boton {
+    padding: 0.4rem 0.8rem;
+    font-size: 0.9rem;
+}
+
+.ae-estado-nueva {
+    color: var(--sobre-amarillo);
+    background: var(--amarillo);
+    border-color: var(--amarillo);
+}
+
+.ae-estado-resuelta {
+    color: var(--verde);
+    border-color: var(--verde);
+}
+
+/* Ventana del chat con el conductor */
+.ae-chat-caja {
+    display: flex;
+    flex-direction: column;
+    max-width: 560px;
+}
+
+.ae-chat-contexto,
+.ae-chat-telefono,
+.ae-chat-mas {
+    margin: 0 0 0.6rem;
+    font-size: 0.85rem;
+    color: var(--gris-texto);
+}
+
+.ae-chat-contexto {
+    padding: 0.5rem 0.75rem;
+    background: var(--concreto);
+    border-left: 4px solid var(--azul);
+    color: var(--tinta);
+}
+
+.ae-chat-lista {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-height: 8rem;
+    max-height: 45vh;
+    margin: 0 0 0.75rem;
+    padding: 0.75rem;
+    overflow-y: auto;
+    list-style: none;
+    background: var(--concreto);
+    border-radius: 3px;
+}
+
+.ae-chat-cargando {
+    margin: auto;
+    font-size: 0.9rem;
+    color: var(--gris-texto);
+}
+
+.ae-msj {
+    max-width: 85%;
+    padding: 0.5rem 0.7rem;
+    background: var(--blanco);
+    border: 1px solid var(--linea);
+    border-radius: 3px;
+}
+
+/* Lo que escribe la empresa, a la derecha y con su borde azul */
+.ae-msj--empresa {
+    align-self: flex-end;
+    border-right: 4px solid var(--azul);
+}
+
+.ae-msj--conductor {
+    align-self: flex-start;
+    border-left: 4px solid var(--tinta);
+}
+
+.ae-msj-texto {
+    margin: 0;
+    font-size: 0.95rem;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.ae-msj-grupo,
+.ae-msj-hora {
+    display: block;
+    font-size: 0.75rem;
+    color: var(--gris-texto);
+}
+
+.ae-msj-hora {
+    margin-top: 0.25rem;
+}
+
+.ae-chat-form {
+    display: flex;
+    align-items: flex-end;
+    gap: 0.6rem;
+}
+
+.ae-chat-form textarea {
+    flex: 1;
+    min-width: 0;
+    resize: vertical;
+}
+
+/* Ventana del mapa del aviso */
+.ae-mapa-texto {
+    margin: 0 0 0.75rem;
+    font-size: 0.95rem;
+    line-height: 1.5;
+}
+
+.ae-mapa {
+    height: min(55vh, 440px);
+    border: 1px solid var(--linea);
+    background: var(--concreto);
+}
+
+.ae-mapa-leyenda {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 1.25rem;
+    margin: 0.75rem 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.85rem;
+    color: var(--gris-texto);
+}
+
+.ae-leyenda {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.ae-leyenda-muestra {
+    flex: 0 0 auto;
+    width: 1.4rem;
+    height: 0;
+    border-top: 4px solid var(--muestra);
+}
+
+.ae-leyenda-muestra--punteada {
+    border-top-style: dotted;
+}
+
+@media (max-width: 520px) {
+    .ae-pie {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .ae-chat-form {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .ae-msj {
+        max-width: 95%;
+    }
+}

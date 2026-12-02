@@ -3,7 +3,7 @@ from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import path
-from core import api_movil, backup, mensajes, panel, recorridos, views
+from core import alertas_empresa, api_movil, backup, mensajes, panel, recorridos, views
 
 
 
@@ -71,6 +71,11 @@ urlpatterns = [
 
 
     path('alertas/', views.alertas),
+    path('api/alertas-empresa/', alertas_empresa.lista, name='alertas_empresa'),
+    path('api/alertas-empresa/<int:id_alerta>/estado/', alertas_empresa.cambiar_estado,
+         name='alertas_empresa_estado'),
+    path('api/alertas-empresa/<int:id_alerta>/mapa/', alertas_empresa.mapa, name='alertas_empresa_mapa'),
+    path('api/alertas-empresa/chat/<int:id_conductor>/', alertas_empresa.chat, name='alertas_empresa_chat'),
     path('api/alertas/cercana/', views.alerta_cercana, name='alerta_cercana'),
     path('api/alertas/rutas-cercanas/', views.rutas_cercanas, name='rutas_cercanas'),
     path('crearAlerta/', views.crearAlerta),

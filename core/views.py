@@ -7,7 +7,7 @@ from datetime import time, datetime
 from .models import ConfiguracionBus, RutaAfectada
 from .utils.horas import fecha_hora12, hora12
 from .permisos import admin_empresa_required, conductor_de_la_peticion, empresa_del_usuario, token_conductor
-from . import seguridad
+from . import alertas_empresa, seguridad
 from django.contrib.auth import authenticate, login as auth_login, logout as auth_logout
 from django.core.exceptions import PermissionDenied
 from django.utils.dateparse import parse_datetime
@@ -647,6 +647,10 @@ def alertas(request):
     # Vigentes siempre; resueltas, solo las de los últimos `dias` días
     recientes = (Q(estado__in=('Pendiente', 'En_proceso'))
                  | Q(estado='Resuelta', fecha_creacion__gte=timezone.now() - timedelta(days=dias)))
+    # ?ver=<id>: la empresa abre esa alerta desde un aviso de «De la empresa», aunque sea más vieja que el periodo
+    ver = request.GET.get('ver', '')
+    if empresa and ver.isdigit():
+        recientes |= Q(pk=int(ver))
     # Las repetidas (mismo problema reportado por otro pasajero) no salen aparte: van dentro de la principal
     base = (Alerta.objects.select_related('usuario', 'empresa', 'ruta')
             .filter(alerta_principal__isnull=True).filter(recientes))
@@ -3194,6 +3198,8 @@ def enviar_ubicacion(request):
 
         bus.ultima_ubicacion = timezone.now()
         bus.save(update_fields=['ultima_ubicacion'])
+        # Con buses andando, las alertas de operación de la empresa se revisan aunque nadie tenga la web abierta
+        alertas_empresa.revisar_si_toca(conductor.empresa)
 
         return JsonResponse({
             'status': 'ok',

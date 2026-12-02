@@ -62,7 +62,8 @@ document.addEventListener('DOMContentLoaded', function () {
     setInterval(actualizarHoras, 60000);
 
     // ---------- Filtros ----------
-    const pestanas = Array.from(document.querySelectorAll('.al-pestana'));
+    // Las de «De la empresa» (data-ae-filtro) son de alertas_empresa.js
+    const pestanas = Array.from(document.querySelectorAll('.al-pestana:not([data-ae-filtro])'));
     const mensaje = document.getElementById('alFiltroMensaje');
 
     // Filtro activo de cada grupo (tipo, ruta y, para la empresa, estado). "vista": publicadas o mis reportes
@@ -1154,6 +1155,20 @@ document.addEventListener('DOMContentLoaded', function () {
             enviarPost('/estadoAlerta/' + seleccionada.dataset.id + '/', campos);
         });
     });
+
+    // ---------- Para alertas_empresa.js: ventanas y detalle sin cambiar de pestaña ----------
+    window.LocalBusAlertas = {
+        abrir: abrir,
+        cerrar: cerrar,
+        enviarPost: enviarPost,
+        // El detalle de una alerta de la lista, aunque su tarjeta esté oculta (otra pestaña o filtros). false si no está
+        abrirDetalle: function (id) {
+            const tarjeta = tarjetas.find(function (t) { return t.dataset.id === String(id); });
+            if (!tarjeta) return false;
+            abrirDetalle(tarjeta);
+            return true;
+        },
+    };
 
     // ---------- Empresa: acciones en lote ----------
     const barraLote = document.getElementById('barraLote');

@@ -5,7 +5,7 @@
 
 {% block style %}
 {% if es_empresa %}<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">{% endif %}
-<link rel="stylesheet" href="{% static 'core/css/alertas.css' %}?v=25">
+<link rel="stylesheet" href="{% static 'core/css/alertas.css' %}?v=27">
 {% endblock %}
 
 {% block content %}
@@ -22,6 +22,16 @@
             {% endif %}
         </div>
     </div>
+
+    {% if es_empresa %}
+    <!-- Empresa: las alertas de sus rutas (de pasajeros o publicadas) o las de su operación, que solo ve ella -->
+    <div class="al-pestanas al-pestanas--vista" role="group" aria-label="Qué alertas ver">
+        <button type="button" class="al-pestana activa" data-vista="publicas" aria-pressed="true">
+            De las rutas <span class="al-cuenta">{{ alertas|length }}</span></button>
+        <button type="button" class="al-pestana" data-vista="empresa" aria-pressed="false">
+            De la empresa <span class="al-cuenta{% if alertas_empresa_nuevas %} al-cuenta--critica{% endif %}" id="aeCuentaPestana">{{ alertas_empresa_nuevas }}<span class="base-oculto"> sin ver</span></span></button>
+    </div>
+    {% endif %}
 
     {% if not es_empresa and request.session.usuario_id %}
     <!-- Pasajero: alertas publicadas o lo que él reportó -->
@@ -274,7 +284,68 @@
         </div>
     </section>
     {% endif %}
+
+    {% if es_empresa %}
+    <!-- De la empresa: situaciones de la operación que solo ve la empresa (core/alertas_empresa.py). Se llena y se
+         actualiza sola desde /api/alertas-empresa/ -->
+    <section class="ae" id="alertasEmpresa" aria-label="Alertas de la empresa" hidden>
+        <p class="alertas-subtitulo">Lo que conviene atender en tu operación: buses fuera de ruta o sin señal, turnos que no arrancaron, retrasos, rutas sin buses, reportes de pasajeros y mensajes sin revisar. Solo las ve tu empresa y se revisan solas cada 30 segundos.</p>
+        <div class="al-pestanas ae-filtros" role="group" aria-label="Filtrar alertas de la empresa">
+            <button type="button" class="al-pestana activa" data-ae-filtro="abiertas" aria-pressed="true">
+                Abiertas <span class="al-cuenta" data-ae-cuenta="abiertas">0</span></button>
+            <button type="button" class="al-pestana" data-ae-filtro="criticas" aria-pressed="false">
+                Críticas <span class="al-cuenta" data-ae-cuenta="criticas">0</span></button>
+            <button type="button" class="al-pestana" data-ae-filtro="resueltas" aria-pressed="false">
+                Resueltas hoy <span class="al-cuenta" data-ae-cuenta="resueltas">0</span></button>
+        </div>
+        <div class="ae-barra">
+            <p class="ae-estado" id="aeEstado" role="status">Revisando la operación…</p>
+            <button type="button" class="al-boton al-boton--secundario ae-todas-vistas" id="aeTodasVistas" hidden>Marcar todas como vistas</button>
+        </div>
+        <ul class="ae-lista" id="aeLista" aria-live="polite"></ul>
+        <div class="al-vacio" id="aeVacio" hidden>
+            <h2 id="aeVacioTitulo">Todo en orden</h2>
+            <p id="aeVacioTexto">No hay situaciones abiertas en tu operación.</p>
+        </div>
+        {% csrf_token %}
+    </section>
+    {% endif %}
 </section>
+
+{% if es_empresa %}
+<!-- De la empresa: chat con el conductor del aviso, sin salir de la pestaña -->
+<div class="al-modal" id="aeChatModal" role="dialog" aria-modal="true" aria-labelledby="aeChatTitulo" hidden>
+    <div class="al-modal-caja ae-chat-caja">
+        <div class="al-modal-cabecera">
+            <h2 id="aeChatTitulo">Chat con el conductor</h2>
+            <button type="button" class="al-cerrar" data-ae-cerrar aria-label="Cerrar">&times;</button>
+        </div>
+        <p class="ae-chat-contexto" id="aeChatContexto" hidden></p>
+        <p class="ae-chat-telefono" id="aeChatTelefono" hidden></p>
+        <p class="ae-chat-mas" id="aeChatMas" hidden>Solo ves los últimos mensajes. <a class="al-enlace" id="aeChatCompleto" href="/mensajes/">Ver la conversación completa</a></p>
+        <ol class="ae-chat-lista" id="aeChatLista" aria-live="polite"></ol>
+        <form class="ae-chat-form" id="aeChatForm" novalidate>
+            <label class="base-oculto" for="aeChatTexto">Mensaje para el conductor</label>
+            <textarea id="aeChatTexto" rows="2" maxlength="1000" placeholder="Escribe al conductor…"></textarea>
+            <button type="submit" class="al-boton" id="aeChatEnviar">Enviar</button>
+        </form>
+        <p class="al-error" id="aeChatError" role="alert" hidden></p>
+    </div>
+</div>
+
+<!-- De la empresa: mapa del aviso (la ruta, dónde pasó y sus buses) -->
+<div class="al-modal" id="aeMapaModal" role="dialog" aria-modal="true" aria-labelledby="aeMapaTitulo" hidden>
+    <div class="al-modal-caja al-modal-caja--ancha">
+        <div class="al-modal-cabecera">
+            <h2 id="aeMapaTitulo">Mapa del aviso</h2>
+            <button type="button" class="al-cerrar" data-ae-cerrar aria-label="Cerrar">&times;</button>
+        </div>
+        <p class="ae-mapa-texto" id="aeMapaTexto"></p>
+        <div class="ae-mapa" id="aeMapa" role="img" aria-label="Mapa con la ruta y los buses del aviso"></div>
+        <ul class="ae-mapa-leyenda" id="aeMapaLeyenda"></ul>
+    </div>
+</div>
+{% endif %}
 
 <!-- Crear o editar una alerta -->
 <div class="al-modal" id="alertModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" hidden>
@@ -633,7 +704,8 @@
 
 {% block js %}
 {% if es_empresa %}<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>{% endif %}
-<script src="{% static 'core/js/alertas.js' %}?v=25"></script>
+<script src="{% static 'core/js/alertas.js' %}?v=27"></script>
+{% if es_empresa %}<script src="{% static 'core/js/alertas_empresa.js' %}?v=8"></script>{% endif %}
 {% endblock %}
 
 {% block guia %}
@@ -651,6 +723,15 @@
     </section>
     {% endif %}
     {% if es_empresa %}
+    <section data-paso=".al-pestanas--vista" data-titulo="De las rutas o de la empresa">
+        <p><strong>De las rutas</strong> son las alertas que ven los pasajeros. <strong>De la empresa</strong> son avisos de tu operación que solo ves tú, y se revisan solos cada 30 segundos:</p>
+        <ul>
+            <li><strong>Críticas</strong>: bus fuera de la ruta, bus detenido más de 10 min en el recorrido, bus sin señal más de 5 min en turno y turno que no arrancó a los 10 min.</li>
+            <li><strong>Servicio</strong>: retraso en la vuelta, buses amontonados, hueco entre salidas, ruta sin buses y muchos reportes de pasajeros en una hora.</li>
+            <li><strong>Pendientes tuyas</strong>: mensajes de conductores sin leer en 10 min, alertas de pasajeros sin revisar en 10 min y alertas en proceso hace más de 24 horas.</li>
+        </ul>
+        <p>Cada aviso trae los botones para atenderlo sin salir de la pestaña: llamar o escribirle al conductor, ver en el mapa la ruta y dónde están los buses, ver los reportes de la ruta, o publicar o resolver la alerta del pasajero. No se resuelven a mano: el aviso se cierra solo cuando se arregla lo que lo causó (el bus vuelve al recorrido, lees los mensajes...) y pasa a <strong>Resueltas hoy</strong>. Si vuelve a pasar, sale uno nuevo. Al usar cualquiera de sus botones el aviso queda visto y deja de contar como nuevo; también puedes marcarlo visto sin atenderlo.</p>
+    </section>
     <section data-paso=".al-pestanas--estado" data-titulo="Filtrar por estado">
         <ul>
             <li><strong>Pendientes</strong>: reportes de pasajeros que aún no revisas. Salen primero, y entre ellos los que más personas reportaron.</li>

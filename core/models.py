@@ -1122,3 +1122,69 @@ class Respaldo(models.Model):
 
     class Meta:
         ordering = ['-creado']
+
+
+class AlertaEmpresa(models.Model):
+    """Aviso de operación solo para la empresa (los pasajeros nunca lo ven): un bus fuera de su ruta, un turno que
+    no arrancó, un reporte de pasajero sin revisar... Los crea y los actualiza core.alertas_empresa al revisar la
+    operación; la empresa los marca vistos o resueltos.
+
+    `clave` identifica la situación (p. ej. «fuera_ruta:bus:12»). Mientras la situación siga (`vigente`) no se crea
+    otro aviso por lo mismo, aunque la empresa ya lo haya resuelto. Cuando la situación termina queda
+    `vigente=False` (se normalizó); si vuelve a pasar, sale un aviso nuevo."""
+    TIPOS = [
+        ('fuera_ruta', 'Bus fuera de la ruta'),
+        ('detenido', 'Bus detenido en el recorrido'),
+        ('sin_senal', 'Bus sin señal en turno'),
+        ('turno_sin_iniciar', 'Turno que no arrancó'),
+        ('retraso', 'Retraso en la vuelta'),
+        ('amontonados', 'Buses amontonados'),
+        ('hueco', 'Hueco entre salidas'),
+        ('ruta_sin_buses', 'Ruta sin buses'),
+        ('muchos_reportes', 'Muchos reportes de pasajeros'),
+        ('mensaje_sin_leer', 'Mensaje del conductor sin leer'),
+        ('alerta_sin_revisar', 'Alerta sin revisar'),
+        ('alerta_en_proceso', 'Alerta en proceso hace más de 24 horas'),
+    ]
+    # Las que necesitan atención ya; el resto afecta el servicio pero puede esperar unos minutos
+    CRITICAS = {'fuera_ruta', 'detenido', 'sin_senal', 'turno_sin_iniciar'}
+    ESTADOS = [('Nueva', 'Nueva'), ('Vista', 'Vista'), ('Resuelta', 'Resuelta')]
+
+    id_alerta_empresa = models.AutoField(primary_key=True)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='alertas_operacion')
+    tipo = models.CharField(max_length=30, choices=TIPOS)
+    clave = models.CharField(max_length=120)
+    descripcion = models.CharField(max_length=300)
+    estado = models.CharField(max_length=10, choices=ESTADOS, default='Nueva')
+    vigente = models.BooleanField(default=True)
+    creada = models.DateTimeField(auto_now_add=True)
+    actualizada = models.DateTimeField(auto_now=True)        # última vez que se vio la situación
+    normalizada = models.DateTimeField(null=True, blank=True)
+    resuelta = models.DateTimeField(null=True, blank=True)
+    resuelta_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                     related_name='+')
+    # A qué se refiere (lo que aplique)
+    ruta = models.ForeignKey(Ruta, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    bus = models.ForeignKey(Bus, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    conductor = models.ForeignKey(Conductor, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    alerta = models.ForeignKey(Alerta, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    latitud = models.FloatField(null=True, blank=True)
+    longitud = models.FloatField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-creada']
+        verbose_name = 'Alerta de la empresa'
+        verbose_name_plural = 'Alertas de la empresa'
+        indexes = [models.Index(fields=['empresa', 'estado'], name='alerta_empresa_estado_idx')]
+        constraints = [
+            # Una sola alerta por situación mientras dure
+            models.UniqueConstraint(fields=['empresa', 'clave'], condition=Q(vigente=True),
+                                    name='alerta_empresa_vigente_unica'),
+        ]
+
+    def __str__(self):
+        return f'{self.get_tipo_display()} · {self.descripcion[:40]}'
+
+    @property
+    def critica(self):
+        return self.tipo in self.CRITICAS
